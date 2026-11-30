@@ -444,6 +444,10 @@ int result = ((delegate* unmanaged<int>)address)();             // 55 for the ex
 - Call into the JIT'd code only with types that match the LLVM signature exactly. A `delegate* unmanaged<int>` for an `i32 ()` function is right; a mismatch corrupts the stack without an error.
 - To let scripts call **C# functions**, mark static methods `[UnmanagedCallersOnly]`, and define their addresses as absolute symbols in the JIT dylib (`LLVM.OrcAbsoluteSymbols` and `OrcJITDylibDefine`). [Pointers and native memory](../../csharp/performance/memory.md#interop) covers the C# side.
 
+## More patterns
+
+[LLVM IR patterns](llvm-patterns.md) is a cookbook of the IR for loops with `break` and `continue`, `switch`, `phi` nodes, `select`, struct and array addresses, globals and strings, `sret` returns, and checked arithmetic, in C++ and C#.
+
 ## Debug info and the runtime
 
 - [Debug info with LLVMSharp](debug-info.md) adds source lines and variables, so the compiled program can be stepped through in gdb, lldb, or Visual Studio.
