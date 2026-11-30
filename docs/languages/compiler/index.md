@@ -56,7 +56,7 @@ flowchart LR
 | Binder | syntax tree | symbols, scopes, bound tree with types | [Names, scopes, and symbols](binding.md), [Type checking and inference](types.md), [Numeric types and conversions](numeric-conversions.md) |
 | Lowering | bound tree | simpler bound tree, control-flow graph | [Lowering and control flow](lowering.md) |
 | Evaluator | lowered tree | results, for tests and constants | [Reference evaluator](evaluator.md) |
-| Code generation | lowered tree | LLVM module, object file, or JIT'd function | [Code generation with LLVMSharp](llvmsharp.md), [Debug info](debug-info.md) |
+| Code generation | lowered tree | LLVM module, object file, or JIT'd function | [Code generation with LLVMSharp](llvmsharp.md), [LLVM IR patterns](llvm-patterns.md), [Debug info](debug-info.md) |
 | Runtime and library | | support code linked with every program | [Runtime and ABI](runtime-abi.md), [Standard library](standard-library.md) |
 | Tests | every stage | | [Testing a compiler](testing.md) |
 | Editor support | the front end | errors, hover, completion in editors | [Language server](language-server.md) |

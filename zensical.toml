@@ -187,6 +187,7 @@ nav = [
       { "Lowering and control flow" = "languages/compiler/lowering.md" },
       { "Reference evaluator" = "languages/compiler/evaluator.md" },
       { "Code generation with LLVMSharp" = "languages/compiler/llvmsharp.md" },
+      { "LLVM IR patterns" = "languages/compiler/llvm-patterns.md" },
       { "Debug info with LLVMSharp" = "languages/compiler/debug-info.md" },
       { "Runtime and ABI" = "languages/compiler/runtime-abi.md" },
       { "Standard library" = "languages/compiler/standard-library.md" },
