@@ -198,7 +198,7 @@ LLVMValueRef EmitUnary(BoundUnary u)
 
 - **Integer overflow**: `BuildAdd` wraps (two's complement). `BuildNSWAdd` tells LLVM signed overflow cannot happen, which is undefined behaviour if it does. Use the plain forms unless the language says overflow is undefined; for "trap on overflow", call the `llvm.sadd.with.overflow` intrinsic and branch on its flag.
 - **Division by zero** and `INT_MIN / -1` are undefined behaviour in LLVM's `sdiv`. If the language defines them, emit a check and a branch before the division.
-- `&&` and `||` were already lowered to jumps, so there is no short-circuit case here.
+- `&&` and `||` were already [lowered to jumps](lowering.md#short-circuit-operators-as-values), in conditions and as values, so there is no short-circuit case here.
 
 ### Conversions
 

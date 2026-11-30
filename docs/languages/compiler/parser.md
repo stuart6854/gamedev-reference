@@ -824,7 +824,7 @@ main.lang:1:36: error E0213: an assignment has no value; it can only be a statem
     {
         const BoundExpression* target = EvaluateAddressOnce(c->target);
         const BoundExpression* sum = Own<BoundBinary>(c->syntax, target, c->op, c->value);
-        Emit<BoundExpressionStatement>(statement->syntax, Own<BoundAssignment>(c->syntax, target, sum));
+        LowerStatement(Own<BoundExpressionStatement>(statement->syntax, Own<BoundAssignment>(c->syntax, target, sum)));
     }
 
     const BoundExpression* EvaluateAddressOnce(const BoundExpression* target)
@@ -838,7 +838,7 @@ main.lang:1:36: error E0213: an assignment has no value; it can only be a statem
         if (dynamic_cast<const BoundVariable*>(d->operand)) return target;
         // *(any pointer expression): compute the pointer once, into a temporary.
         const LocalSymbol* temp = Own<LocalSymbol>(std::format("temp_{}", ++labelCount_), d->syntax, d->operand->type, false);
-        Emit<BoundLet>(d->syntax, temp, d->operand);
+        LowerStatement(Own<BoundLet>(d->syntax, temp, d->operand));   // the pointer, computed once
         return Own<BoundUnary>(d->syntax, UnaryOperatorKind::Dereference, Own<BoundVariable>(d->syntax, temp, temp->type), d->type);
     }
     ```
@@ -850,7 +850,7 @@ main.lang:1:36: error E0213: an assignment has no value; it can only be a statem
     {
         BoundExpression target = EvaluateAddressOnce(c.Target);
         var sum = new BoundBinary(c.Syntax, target, c.Operator, c.Value);
-        _output.Add(new BoundExpressionStatement(statement.Syntax, new BoundAssignment(c.Syntax, target, sum)));
+        LowerStatement(new BoundExpressionStatement(statement.Syntax, new BoundAssignment(c.Syntax, target, sum)));
     }
 
     BoundExpression EvaluateAddressOnce(BoundExpression target)
@@ -864,7 +864,7 @@ main.lang:1:36: error E0213: an assignment has no value; it can only be a statem
                 return new BoundFieldAccess(f.Syntax, EvaluateAddressOnce(f.Receiver), f.Field);
             case BoundUnary { Operator: UnaryOperatorKind.Dereference } d:          // *(any pointer expression)
                 var temp = new LocalSymbol($"temp_{++_labelCount}", d.Syntax, d.Operand.Type, isMutable: false);
-                _output.Add(new BoundLet(d.Syntax, temp, d.Operand));               // the pointer, computed once
+                LowerStatement(new BoundLet(d.Syntax, temp, d.Operand));            // the pointer, computed once
                 return new BoundUnary(d.Syntax, UnaryOperatorKind.Dereference, new BoundVariable(d.Syntax, temp), d.Type);
             default:
                 throw new InvalidOperationException("the binder only allows variables, fields, and dereferences");
@@ -873,6 +873,10 @@ main.lang:1:36: error E0213: an assignment has no value; it can only be a statem
     ```
 
 A plain variable, or a field of one, can safely appear twice: reading it has no side effects.
+
+### Short-circuit operators
+
+`&&` and `||` parse like any other binary operator, with their own binding powers: `a || b && c` is `a || (b && c)`. Their difference is in evaluation: the right side runs only when the left does not already decide the result. That is handled after binding, by [lowering](lowering.md#short-circuit-operators-as-values) them to jumps, so the parser needs nothing special.
 
 ### The struct literal ambiguity
 

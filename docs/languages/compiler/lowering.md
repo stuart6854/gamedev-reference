@@ -139,7 +139,8 @@ Conditions lower to jumps directly, which is where short-circuit operators go: `
             if (std::get<bool>(literal->value) == jumpIfTrue) Emit<BoundGoto>(condition->syntax, label);   // `while true`
             return;                                     // a constant: a plain jump, or none
         }
-        Emit<BoundConditionalGoto>(condition->syntax, condition, label, jumpIfTrue);
+        const BoundExpression* lowered = LowerExpression(condition);   // && inside a call argument, say
+        Emit<BoundConditionalGoto>(condition->syntax, lowered, label, jumpIfTrue);
     }
     ```
 
@@ -174,13 +175,175 @@ Conditions lower to jumps directly, which is where short-circuit operators go: `
                 if (constant == jumpIfTrue) _output.Add(new BoundGoto(condition.Syntax, label));
                 return;
             default:
-                _output.Add(new BoundConditionalGoto(condition.Syntax, condition, label, jumpIfTrue));
+                BoundExpression lowered = LowerExpression(condition);    // && inside a call argument, say
+                _output.Add(new BoundConditionalGoto(condition.Syntax, lowered, label, jumpIfTrue));
                 return;
         }
     }
     ```
 
-`&&` and `||` outside a condition (`let both = a && b;`) can stay operators, which the [evaluator](evaluator.md#the-loop) and the code generator short-circuit themselves. Lowering them to jumps there too needs a temporary local, assigned in each branch, and care to keep evaluation order when the operator is nested inside a call's arguments.
+### Short-circuit operators as values
+
+`&&` and `||` **short-circuit**: `a && b` evaluates `b` only when `a` is true, and `a || b` only when `a` is false. Programs rely on it for more than speed: `p != null && p.ok` must not read `p.ok` when `p` is null, and `found || search()` must not call `search` twice.
+
+In a condition, `LowerCondition` above already turns them into jumps. As a **value** (`let both = a && f();`, `return a || b;`, or a call argument), they need a temporary and a jump of their own:
+
+```text
+let both = a && f();    →    let t = a
+                             goto_if_false t, and_end
+                             t = f()
+                           and_end:
+                             let both = t
+```
+
+Lowering them here, rather than leaving them to each backend, means the evaluator and the code generator never see `&&` or `||` at all. `LowerExpression` walks an expression and replaces each one with its temporary, after appending the statements that compute it:
+
+=== "C++"
+
+    ```cpp
+    const BoundExpression* LowerExpression(const BoundExpression* e)
+    {
+        if (auto* b = dynamic_cast<const BoundBinary*>(e))
+        {
+            if (b->op->kind == BinaryOperatorKind::LogicalAnd || b->op->kind == BinaryOperatorKind::LogicalOr) return LowerLogical(b);
+            auto operands = LowerInOrder({ b->left, b->right });
+            return Own<BoundBinary>(b->syntax, operands[0], b->op, operands[1]);
+        }
+        if (auto* a = dynamic_cast<const BoundAssignment*>(e))       // the value is evaluated before the target
+        {
+            auto operands = LowerInOrder({ a->value, a->target });
+            return Own<BoundAssignment>(a->syntax, operands[1], operands[0]);
+        }
+        if (auto* c = dynamic_cast<const BoundCall*>(e)) return Own<BoundCall>(c->syntax, c->function, LowerInOrder(c->arguments));
+        if (auto* s = dynamic_cast<const BoundStructLiteral*>(e)) return Own<BoundStructLiteral>(s->syntax, s->symbol, LowerInOrder(s->values));
+        if (auto* u = dynamic_cast<const BoundUnary*>(e)) return Own<BoundUnary>(u->syntax, u->op, LowerExpression(u->operand), u->type);
+        if (auto* c = dynamic_cast<const BoundConversion*>(e)) return Own<BoundConversion>(c->syntax, LowerExpression(c->operand), c->type);
+        if (auto* f = dynamic_cast<const BoundFieldAccess*>(e)) return Own<BoundFieldAccess>(f->syntax, LowerExpression(f->receiver), f->field);
+        return e;                                       // literals, variables: nothing inside
+    }
+
+    const BoundExpression* LowerLogical(const BoundBinary* b)
+    {
+        bool isAnd = b->op->kind == BinaryOperatorKind::LogicalAnd;
+        const LocalSymbol* temp = Own<LocalSymbol>(std::format("temp_{}", ++labelCount_), b->syntax, &Types::Bool, true);
+        const BoundExpression* result = Own<BoundVariable>(b->syntax, temp, temp->type);
+        const BoundLabel* end = NewLabel(isAnd ? "and_end" : "or_end");
+        Emit<BoundLet>(b->syntax, temp, LowerExpression(b->left));
+        Emit<BoundConditionalGoto>(b->syntax, result, end, /*jumpIfTrue*/ !isAnd);   // the left side decides it
+        Emit<BoundExpressionStatement>(b->syntax, Own<BoundAssignment>(b->syntax, result, LowerExpression(b->right)));
+        Emit<BoundLabelStatement>(b->syntax, end);
+        return result;
+    }
+    ```
+
+=== "C#"
+
+    ```csharp
+    BoundExpression LowerExpression(BoundExpression e)
+    {
+        switch (e)
+        {
+            case BoundBinary { Operator.Kind: BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr } logical:
+                return LowerLogical(logical);
+            case BoundBinary b:
+            {
+                var operands = LowerInOrder(b.Left, b.Right);
+                return new BoundBinary(b.Syntax, operands[0], b.Operator, operands[1]);
+            }
+            case BoundAssignment a:                                     // the value is evaluated before the target
+            {
+                var operands = LowerInOrder(a.Value, a.Target);
+                return new BoundAssignment(a.Syntax, operands[1], operands[0]);
+            }
+            case BoundCall c:
+                return new BoundCall(c.Syntax, c.Function, LowerInOrder([.. c.Arguments]));
+            case BoundStructLiteral s:
+                return new BoundStructLiteral(s.Syntax, s.Struct, LowerInOrder([.. s.Values]));
+            case BoundUnary u:
+                return new BoundUnary(u.Syntax, u.Operator, LowerExpression(u.Operand), u.Type);
+            case BoundConversion c:
+                return new BoundConversion(c.Syntax, LowerExpression(c.Operand), c.Type);
+            case BoundFieldAccess f:
+                return new BoundFieldAccess(f.Syntax, LowerExpression(f.Receiver), f.Field);
+            default:                                                    // literals, variables: nothing inside
+                return e;
+        }
+    }
+
+    BoundExpression LowerLogical(BoundBinary b)
+    {
+        bool isAnd = b.Operator.Kind == BinaryOperatorKind.LogicalAnd;
+        var temp = new LocalSymbol($"temp_{++_labelCount}", b.Syntax, TypeSymbol.Bool, isMutable: true);
+        var result = new BoundVariable(b.Syntax, temp);
+        BoundLabel end = NewLabel(isAnd ? "and_end" : "or_end");
+        _output.Add(new BoundLet(b.Syntax, temp, LowerExpression(b.Left)));
+        _output.Add(new BoundConditionalGoto(b.Syntax, result, end, jumpIfTrue: !isAnd));   // the left side decides it
+        _output.Add(new BoundExpressionStatement(b.Syntax, new BoundAssignment(b.Syntax, result, LowerExpression(b.Right))));
+        _output.Add(new BoundLabelStatement(b.Syntax, end));
+        return result;
+    }
+    ```
+
+**Evaluation order.** The statements for `a && f()` now run before the expression that contained it. In `first(x, set(&x) && true)`, that would call `set` before `x` is read, and pass the new value of `x`. So when an operand needs statements, every operand to its left is evaluated first, into a temporary:
+
+=== "C++"
+
+    ```cpp
+    std::vector<const BoundExpression*> LowerInOrder(const std::vector<const BoundExpression*>& operands)
+    {
+        std::vector<const BoundExpression*> lowered;
+        auto& out = result_.body;
+        for (const BoundExpression* operand : operands)
+        {
+            size_t mark = out.size();
+            lowered.push_back(LowerExpression(operand));
+            if (out.size() == mark) continue;           // nothing added: the order is unchanged
+            std::vector<const BoundStatement*> added(out.begin() + std::ptrdiff_t(mark), out.end());
+            out.resize(mark);
+            for (size_t j = 0; j + 1 < lowered.size(); j++) lowered[j] = Spill(lowered[j]);
+            out.insert(out.end(), added.begin(), added.end());
+        }
+        return lowered;
+    }
+
+    const BoundExpression* Spill(const BoundExpression* e)   // evaluate now, into a temporary
+    {
+        if (dynamic_cast<const BoundLiteral*>(e)) return e;     // a constant cannot change
+        const LocalSymbol* temp = Own<LocalSymbol>(std::format("temp_{}", ++labelCount_), e->syntax, e->type, false);
+        Emit<BoundLet>(e->syntax, temp, e);
+        return Own<BoundVariable>(e->syntax, temp, temp->type);
+    }
+    ```
+
+=== "C#"
+
+    ```csharp
+    ImmutableArray<BoundExpression> LowerInOrder(params BoundExpression[] operands)
+    {
+        var lowered = new BoundExpression[operands.Length];
+        for (int i = 0; i < operands.Length; i++)
+        {
+            int mark = _output.Count;
+            lowered[i] = LowerExpression(operands[i]);
+            if (_output.Count == mark) continue;                        // nothing added: the order is unchanged
+            List<BoundStatement> added = _output.GetRange(mark, _output.Count - mark);
+            _output.RemoveRange(mark, added.Count);
+            for (int j = 0; j < i; j++) lowered[j] = Spill(lowered[j]);
+            _output.AddRange(added);
+        }
+        return [.. lowered];
+    }
+
+    BoundExpression Spill(BoundExpression e)                            // evaluate now, into a temporary
+    {
+        if (e is BoundLiteral) return e;                                // a constant cannot change
+        var temp = new LocalSymbol($"temp_{++_labelCount}", e.Syntax, e.Type, isMutable: false);
+        _output.Add(new BoundLet(e.Syntax, temp, e));
+        return new BoundVariable(e.Syntax, temp);
+    }
+    ```
+
+`first(x, set(&x) && true)` becomes `let temp_1 = x`, then the `&&` statements, then `first(temp_1, temp_2)`. A literal needs no temporary, and nothing is spilled when no operand needs statements, which is almost always. An assignment evaluates its value before its target, so `LowerExpression` passes them to `LowerInOrder` in that order.
 
 After lowering, a function body is a **flat list** of statements: expressions, assignments, labels, gotos, conditional gotos, and returns.
 
